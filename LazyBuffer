@@ -1,0 +1,322 @@
+#####################################################################
+# LazyBuffer v2 - Drop-in replacement for Sovol SV08 / SV08 Max buffer
+# Author: AKinferno (Dante) w/ AI rewrite
+# Goal: Make the buffer behave like a real "lazy" mid-loop buffer
+#####################################################################
+
+[mcu buffer_mcu]
+canbus_uuid: 704fe1305bd6          # Change this if your UUID is different
+
+#####################################################################
+# Hardware
+#####################################################################
+
+[extruder_stepper filament_buffer]
+extruder:
+step_pin: buffer_mcu: PA8
+dir_pin: buffer_mcu: PA9
+enable_pin: !buffer_mcu: PA11
+microsteps: 16
+rotation_distance: 9.4275          # Starting value - will be adjusted live
+full_steps_per_rotation: 200
+
+[tmc2209 extruder_stepper filament_buffer]
+uart_pin: buffer_mcu: PA12
+interpolate: True
+run_current: 0.70
+hold_current: 0.35
+sense_resistor: 0.150
+uart_address: 3
+stealthchop_threshold: 999999
+
+# Filament present sensor (in the buffer)
+[gcode_button filament_detect]
+pin: ^buffer_mcu: PA10
+press_gcode:   LB_FILAMENT_INSERTED
+release_gcode: LB_FILAMENT_REMOVED
+
+# Top sensor (tube is too high / clog risk)
+[gcode_button buffer_top]
+pin: ^buffer_mcu: PB10
+press_gcode:   LB_TOP_TRIGGERED
+release_gcode: LB_TOP_CLEARED
+
+# Bottom sensor (tube is too low / break or under-feed)
+[gcode_button buffer_bottom]
+pin: ^buffer_mcu: PB11
+press_gcode:   LB_BOTTOM_TRIGGERED
+release_gcode: LB_BOTTOM_CLEARED
+
+# Manual button on the buffer
+[gcode_button buffer_button]
+pin: ^buffer_mcu: PA1
+press_gcode:   LB_BUTTON_PRESSED
+release_gcode: LB_BUTTON_RELEASED
+
+# LEDs (active low on this board)
+[output_pin red_led]
+pin: !buffer_mcu: PC14
+value: 0
+
+[output_pin blue_led]
+pin: !buffer_mcu: PC15
+value: 0
+
+[output_pin green_led]
+pin: !buffer_mcu: PB1
+value: 0
+
+#####################################################################
+# Feature toggles (appear as switches in Mainsail/Fluidd)
+#####################################################################
+
+[virtual_pins]
+
+[output_pin enable_buffer]
+pin: virtual_pin:enable_buffer
+value: 1
+
+[gcode_button toggle_buffer]
+pin: virtual_pin:toggle_buffer
+press_gcode:
+    {% set v = printer["gcode_macro _LB_VARS"] %}
+    {% if v.enabled %}
+        SET_GCODE_VARIABLE MACRO=_LB_VARS VARIABLE=enabled VALUE=False
+        SET_PIN PIN=enable_buffer VALUE=0
+        {action_respond_info("LazyBuffer: DISABLED")}
+    {% else %}
+        SET_GCODE_VARIABLE MACRO=_LB_VARS VARIABLE=enabled VALUE=True
+        SET_PIN PIN=enable_buffer VALUE=1
+        {action_respond_info("LazyBuffer: ENABLED")}
+    {% endif %}
+
+[output_pin enable_auto_load]
+pin: virtual_pin:enable_auto_load
+value: 1
+
+[gcode_button toggle_auto_load]
+pin: virtual_pin:toggle_auto_load
+press_gcode:
+    {% set v = printer["gcode_macro _LB_VARS"] %}
+    SET_GCODE_VARIABLE MACRO=_LB_VARS VARIABLE=auto_load VALUE={not v.auto_load}
+    {action_respond_info("Auto-load: %s" % ("ON" if not v.auto_load else "OFF"))}
+
+[output_pin enable_debug]
+pin: virtual_pin:enable_debug
+value: 0
+
+[gcode_button toggle_debug]
+pin: virtual_pin:toggle_debug
+press_gcode:
+    {% set v = printer["gcode_macro _LB_VARS"] %}
+    SET_GCODE_VARIABLE MACRO=_LB_VARS VARIABLE=debug VALUE={not v.debug}
+    {action_respond_info("Debug: %s" % ("ON" if not v.debug else "OFF"))}
+
+#####################################################################
+# Internal variables
+#####################################################################
+
+[gcode_macro _LB_VARS]
+variable_enabled: True
+variable_auto_load: True
+variable_debug: False
+variable_rd: 9.4275                # current live rotation_distance
+variable_base_rd: 9.4275           # last "good" value
+variable_filament_present: False
+variable_loading: False
+variable_unloading: False
+variable_last_action: "none"
+gcode:
+
+#####################################################################
+# Low-level helpers
+#####################################################################
+
+[gcode_macro LB_LOG]
+gcode:
+    {% if printer["gcode_macro _LB_VARS"].debug %}
+        {action_respond_info("LB: " ~ params.MSG|default(""))}
+    {% endif %}
+
+[gcode_macro LB_SET_RD]
+gcode:
+    {% set rd = params.RD|float %}
+    SET_EXTRUDER_ROTATION_DISTANCE EXTRUDER=filament_buffer DISTANCE={rd}
+    SET_GCODE_VARIABLE MACRO=_LB_VARS VARIABLE=rd VALUE={rd}
+    LB_LOG MSG="RD set to {rd}"
+
+[gcode_macro LB_SYNC]
+gcode:
+    {% if params.SYNC|default(1)|int == 1 %}
+        SYNC_EXTRUDER_MOTION EXTRUDER=filament_buffer MOTION_QUEUE=extruder
+    {% else %}
+        SYNC_EXTRUDER_MOTION EXTRUDER=filament_buffer MOTION_QUEUE=
+    {% endif %}
+
+[gcode_macro LB_MOVE]
+gcode:
+    {% set dist = params.DIST|default(0)|float %}
+    {% set speed = params.SPEED|default(15)|float %}
+    {% if printer["gcode_macro _LB_VARS"].filament_present or params.FORCE|default(0)|int == 1 %}
+        FORCE_MOVE STEPPER="extruder_stepper filament_buffer" DISTANCE={dist} VELOCITY={speed}
+    {% else %}
+        LB_LOG MSG="Move ignored - no filament"
+    {% endif %}
+
+#####################################################################
+# LED helpers
+#####################################################################
+
+[gcode_macro LB_LED]
+gcode:
+    {% set color = params.COLOR|default("off")|lower %}
+    SET_PIN PIN=red_led   VALUE={1 if color == "red"   else 0}
+    SET_PIN PIN=blue_led  VALUE={1 if color == "blue"  else 0}
+    SET_PIN PIN=green_led VALUE={1 if color == "green" else 0}
+
+[gcode_macro LB_UPDATE_LED]
+gcode:
+    {% set v = printer["gcode_macro _LB_VARS"] %}
+    {% if not v.filament_present %}
+        LB_LED COLOR=red
+    {% elif v.loading or v.unloading %}
+        LB_LED COLOR=blue
+    {% else %}
+        LB_LED COLOR=green
+    {% endif %}
+
+#####################################################################
+# Sensor event handlers
+#####################################################################
+
+[gcode_macro LB_FILAMENT_INSERTED]
+gcode:
+    SET_GCODE_VARIABLE MACRO=_LB_VARS VARIABLE=filament_present VALUE=True
+    LB_LOG MSG="Filament inserted"
+    LB_UPDATE_LED
+    {% set v = printer["gcode_macro _LB_VARS"] %}
+    {% if v.enabled and v.auto_load and not v.loading %}
+        UPDATE_DELAYED_GCODE ID=LB_AUTO_LOAD DURATION=0.5
+    {% endif %}
+
+[gcode_macro LB_FILAMENT_REMOVED]
+gcode:
+    SET_GCODE_VARIABLE MACRO=_LB_VARS VARIABLE=filament_present VALUE=False
+    LB_LOG MSG="Filament removed"
+    LB_LED COLOR=red
+    LB_SYNC SYNC=0
+
+[gcode_macro LB_TOP_TRIGGERED]
+gcode:
+    LB_LOG MSG="Top sensor triggered"
+    {% if printer.print_stats.state == "printing" %}
+        # Temporarily push less filament
+        {% set v = printer["gcode_macro _LB_VARS"] %}
+        {% set new_rd = v.rd * 1.25 %}
+        LB_SET_RD RD={new_rd}
+        LB_LED COLOR=blue
+        UPDATE_DELAYED_GCODE ID=LB_RD_SETTLE DURATION=8
+    {% endif %}
+
+[gcode_macro LB_TOP_CLEARED]
+gcode:
+    LB_LOG MSG="Top sensor cleared"
+
+[gcode_macro LB_BOTTOM_TRIGGERED]
+gcode:
+    LB_LOG MSG="Bottom sensor triggered"
+    {% if printer.print_stats.state == "printing" %}
+        # Temporarily push more filament
+        {% set v = printer["gcode_macro _LB_VARS"] %}
+        {% set new_rd = v.rd * 0.80 %}
+        LB_SET_RD RD={new_rd}
+        LB_LED COLOR=blue
+        UPDATE_DELAYED_GCODE ID=LB_RD_SETTLE DURATION=8
+    {% endif %}
+
+[gcode_macro LB_BOTTOM_CLEARED]
+gcode:
+    LB_LOG MSG="Bottom sensor cleared"
+
+[gcode_macro LB_BUTTON_PRESSED]
+gcode:
+    LB_LOG MSG="Buffer button pressed"
+    # Simple manual feed while held (can be expanded later)
+    {% if printer["gcode_macro _LB_VARS"].filament_present %}
+        LB_MOVE DIST=30 SPEED=20 FORCE=1
+    {% endif %}
+
+[gcode_macro LB_BUTTON_RELEASED]
+gcode:
+    LB_LOG MSG="Buffer button released"
+
+#####################################################################
+# Auto-load (simplified)
+#####################################################################
+
+[delayed_gcode LB_AUTO_LOAD]
+gcode:
+    {% set v = printer["gcode_macro _LB_VARS"] %}
+    {% if v.filament_present and v.auto_load and v.enabled %}
+        SET_GCODE_VARIABLE MACRO=_LB_VARS VARIABLE=loading VALUE=True
+        LB_LED COLOR=blue
+        LB_LOG MSG="Auto-load starting"
+        LB_SYNC SYNC=0
+        LB_MOVE DIST=80 SPEED=25 FORCE=1
+        M400
+        # Hand over to the toolhead
+        LB_SYNC SYNC=1
+        SET_GCODE_VARIABLE MACRO=_LB_VARS VARIABLE=loading VALUE=False
+        LB_UPDATE_LED
+        LB_LOG MSG="Auto-load finished"
+    {% endif %}
+
+#####################################################################
+# Dynamic RD settle (after top/bottom correction)
+#####################################################################
+
+[delayed_gcode LB_RD_SETTLE]
+gcode:
+    {% set v = printer["gcode_macro _LB_VARS"] %}
+    # Small permanent adjustment toward the temporary value
+    {% set adjusted = (v.base_rd * 0.7 + v.rd * 0.3) %}
+    LB_SET_RD RD={adjusted}
+    SET_GCODE_VARIABLE MACRO=_LB_VARS VARIABLE=base_rd VALUE={adjusted}
+    LB_UPDATE_LED
+    LB_LOG MSG="RD settled to {adjusted}"
+
+#####################################################################
+# Public helpers you can call from START_PRINT / END_PRINT
+#####################################################################
+
+[gcode_macro LB_PRINT_START]
+gcode:
+    {% set v = printer["gcode_macro _LB_VARS"] %}
+    {% if v.enabled and v.filament_present %}
+        LB_SYNC SYNC=1
+        LB_UPDATE_LED
+        LB_LOG MSG="Buffer ready for print"
+    {% endif %}
+
+[gcode_macro LB_PRINT_END]
+gcode:
+    LB_SYNC SYNC=0
+    LB_UPDATE_LED
+    LB_LOG MSG="Buffer idle"
+
+#####################################################################
+# Override a few stock macros cleanly (rename_existing)
+#####################################################################
+
+[gcode_macro MANUAL_FEED]
+rename_existing: MANUAL_FEED_BASE
+gcode:
+    {% if printer["gcode_macro _LB_VARS"].filament_present %}
+        LB_MOVE DIST=25 SPEED=30
+        LB_SYNC SYNC=1
+    {% else %}
+        {action_respond_info("No filament detected in buffer")}
+    {% endif %}
+
+# You can later override LOAD_FILAMENT / UNLOAD_FILAMENT the same way
+# if you want the buffer fully integrated into those flows.
