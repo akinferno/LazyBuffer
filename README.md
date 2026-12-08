@@ -1,5 +1,5 @@
-# **LazyBuffer configuration module** _v0.29_
-_(version 0.XX indicates Beta status. Once all the kinks are worked out, it will be updated to v1.0)_
+# **LazyBuffer configuration module** _v0.30_
+_(version 0.30 indicates Beta status. Once all the kinks are worked out, it will be updated to v1.0)_
 
 An override of the Sovol Buffer/Feeder to make it behave more like I expected it to behave when it was shown. With several enhancements I dreamed up at the time.
 
@@ -7,7 +7,7 @@ This was created to with the intent of providing full backward compatibility wit
 
 **Disclaimer**: _Use at your own risk. I am not responsible for any damage caused by use of these macros. That said, I have been working on them for weeks and am using them myself. I would like feedback and suggestions to keep improving them. I can be reached here, or on the Sovol discord server under @AKinferno._
 
-_!!! Somehow, in version 0.25, things got really broke. I went through line by line and found lots of errors that didn't make sense to me. I think I may have accidently added a bunch of code due to the auto-fill in VS Code. I have not been using AI to write these processes, because it was consistently breaking things when I first started. So I started over from scratch without AI. I am not a programmer by trade, and Jinja is not what I know, so this is time consuming, but I think I corrected most of the issues i found, but still need to test._
+_!!! So, AI has come a long way since I first did this. I had it working well on my machine, but changes I made in my macros.cfg that others didn't have made it hard for others to use. I asked AI to rewrite it to simplify implementation and that is version 0.30. Previously, in version 0.25, things got really broke. I went through line by line and found lots of errors that didn't make sense to me. I think I may have accidently added a bunch of code due to the auto-fill in VS Code. I have not been using AI to write these processes, because it was consistently breaking things when I first started. So I started over from scratch without AI. That version is 0.29 and is in the archive folder. I am not a programmer by trade, and Jinja is not what I know, so this is time consuming, but I think I corrected most of the issues i found, but still need to test._
 
 # Installation
 1) Install Virtual Pins by Pedrolamas. https://github.com/pedrolamas/klipper-virtual-pins
@@ -30,14 +30,19 @@ _!!! Somehow, in version 0.25, things got really broke. I went through line by l
         [mcu buffer_mcu]
         canbus_uuid: <insert your CAN ID here>
 
-5) Edit you _printer.cfg_ file.
+5) Edit your _printer.cfg_ file.
     a) Comment out the Sovol _Buffer_Stepper.cfg_ fil by adding a _#_ to the beginning of include statement.
     b) Include the replacement _LazyBuffer.cfg_ by typing _[include LazyBuffer.cfg]_ in the _printer.cfg_ file.
 
         #[include Buffer_Stepper.cfg]
         [include LazyBuffer.cfg]
-
-6) Save and restart Klipper.  You are done.
+    c) Save and Exit
+6) Edit your _Macros.cfg_ file.
+    a) In START_PRINT (near the end, after mesh):
+        LB_PRINT_START
+    b) In END_PRINT and CANCEL_PRINT (near the top):
+        LB_PRINT_END
+8) Save and restart Klipper.  You are done.
 
 
 # Expanded Features
