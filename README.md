@@ -7,7 +7,7 @@ This was created to with the intent of providing full backward compatibility wit
 
 **Disclaimer**: _Use at your own risk. I am not responsible for any damage caused by use of these macros. That said, I have been working on them for weeks and am using them myself. I would like feedback and suggestions to keep improving them. I can be reached here, or on the Sovol discord server under @AKinferno._
 
-_!!! So, AI has come a long way since I first did this. I had it working well on my machine, but changes I made in my macros.cfg that others didn't have made it hard for others to use. I asked AI to rewrite it to simplify implementation and that is version 0.30. Previously, in version 0.25, things got really broke. I went through line by line and found lots of errors that didn't make sense to me. I think I may have accidently added a bunch of code due to the auto-fill in VS Code. I have not been using AI to write these processes, because it was consistently breaking things when I first started. So I started over from scratch without AI. That version is 0.29 and is in the archive folder. I am not a programmer by trade, and Jinja is not what I know, so this is time consuming, but I think I corrected most of the issues i found, but still need to test._
+_!!! So, AI has come a long way since I first did this. I had it working well on my machine previously, but I had changes in my macros.cfg, that others didn't have, which made it hard for others to get working properly. I asked AI to rewrite it to simplify implementation and that is version 0.30. Previously, in version 0.25, things got really broke. I went through line by line and found lots of errors that didn't make sense to me. I think I may have accidently added a bunch of code due to the auto-fill in VS Code. I have not been using AI to write these processes, because it was consistently breaking things when I first started. So, I started over from scratch without AI. That version is 0.29 and is in the archive folder. I am not a programmer by trade, and Jinja is not what I know, so this is time consuming, but I think I corrected most of the issues i found, but still need to test._
 
 # Installation
 1) Install Virtual Pins by Pedrolamas. https://github.com/pedrolamas/klipper-virtual-pins
@@ -105,6 +105,9 @@ Started with my Lazy Cams for my Voron 0. I made them because I didn't like havi
 Enter the Sovol SV08 Max buffer.  Not only was it loud and obnoxious, but it wasn't efficient. There were 3 sensors and they weren't being used effectively. So I spent weeks making the LazyBuffer macros, after being told it couldn't be done._
 
 # Bug Chase
+**v0.30**
+* Asked modern AI (much better at Klipper), to rewrite my last config in a way that wouldn't require updated macros. It supposedly did that. I just uploaded it with the changes, but have not yet tested. That will wait for tomorrow. If it doesn't work, I will update this with a new version fixing the bugs.
+
 **v0.29**
 * Updated the Auto Load. Added macros for Filament Auto Load and Filament Auto Unload to trigger the functions manually instead of the touchscreen load/unload settings. 
 
