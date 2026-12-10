@@ -38,6 +38,7 @@ _!!! So, AI has come a long way since I first did this. I had it working well on
         [include LazyBuffer.cfg]
     c) Save and Exit
 6) Edit your _Macros.cfg_ file.
+
     a) In START_PRINT (near the end, after mesh):
    
         LAZY_PRINT_START
