@@ -39,8 +39,10 @@ _!!! So, AI has come a long way since I first did this. I had it working well on
     c) Save and Exit
 6) Edit your _Macros.cfg_ file.
     a) In START_PRINT (near the end, after mesh):
+   
         LB_PRINT_START
     b) In END_PRINT and CANCEL_PRINT (near the top):
+   
         LB_PRINT_END
 8) Save and restart Klipper.  You are done.
 
