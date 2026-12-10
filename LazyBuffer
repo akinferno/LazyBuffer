@@ -1,7 +1,7 @@
 #####################################################################
 # LazyBuffer v0.4 - Drop-in replacement for Sovol SV08 / SV08 Max buffer
-# Compatible with both stock Macro.cfg and custom my_macro.cfg
-# Author: AKinferno (Dante)
+# Compatible with both stock Macro.cfg
+# Author: AKinferno
 #####################################################################
 
 [mcu buffer_mcu]
