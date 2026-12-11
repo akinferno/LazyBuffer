@@ -1,12 +1,12 @@
 #####################################################################
-# LazyBuffer v0.41 - Drop-in replacement for Sovol SV08 / SV08 Max buffer
+# LazyBuffer v0.42 - Drop-in replacement for Sovol SV08 / SV08 Max buffer
 # Compatible with stock Macro.cfg and custom my_macro.cfg
 # Author: AKinferno (Dante)
 #
 # Sync Policy:
-#   - Sync ON whenever filament is present
+#   - Sync ON whenever filament is present and loaded past top sensor
 #   - Sync OFF only on filament runout
-#   - On insert → feed until top sensor → then sync
+#   - On insert → proper heat + feed + purge sequence → then sync
 #####################################################################
 
 [mcu buffer_mcu]
@@ -131,6 +131,7 @@ variable_base_rd: 9.4275
 variable_filament_present: False
 variable_loading: False
 variable_unloading: False
+variable_saved_temp: 0
 gcode:
 
 #####################################################################
@@ -229,9 +230,21 @@ gcode:
     SET_GCODE_VARIABLE MACRO=_LAZY_VARS VARIABLE=filament_present VALUE=True
     SET_GCODE_VARIABLE MACRO=variables VARIABLE=filament_detected VALUE=True
     LAZY_LED COLOR=blue
-    LAZY_LOG MSG="Filament inserted - feeding to top sensor"
+    LAZY_LOG MSG="Filament inserted"
+
     {% set v = printer["gcode_macro _LAZY_VARS"] %}
     {% if v.enabled and v.auto_load %}
+        # Save current target and raise to 250 if needed
+        {% set current_target = printer.extruder.target|float %}
+        {% if current_target < 250 %}
+            SET_GCODE_VARIABLE MACRO=_LAZY_VARS VARIABLE=saved_temp VALUE={current_target}
+            SET_HEATER_TEMPERATURE HEATER=extruder TARGET=250
+            LAZY_LOG MSG="Raising nozzle to 250°C for loading (was {0})".format(current_target)
+        {% else %}
+            SET_GCODE_VARIABLE MACRO=_LAZY_VARS VARIABLE=saved_temp VALUE=0
+        {% endif %}
+
+        # Start feeding with buffer until top sensor triggers
         UPDATE_DELAYED_GCODE ID=LAZY_FEED_TO_TOP DURATION=0.3
     {% endif %}
 
@@ -242,16 +255,16 @@ gcode:
     LAZY_LED COLOR=red
     LAZY_SYNC SYNC=0
     LAZY_LOG MSG="Filament removed - Sync OFF"
+    # Cancel any running load sequence
     UPDATE_DELAYED_GCODE ID=LAZY_FEED_TO_TOP DURATION=0
+    UPDATE_DELAYED_GCODE ID=LAZY_WAIT_TEMP_AND_PURGE DURATION=0
+    UPDATE_DELAYED_GCODE ID=LAZY_PURGE_PAST_TOP DURATION=0
     SET_GCODE_VARIABLE MACRO=_LAZY_VARS VARIABLE=loading VALUE=False
+    SET_GCODE_VARIABLE MACRO=_LAZY_VARS VARIABLE=saved_temp VALUE=0
 
 [gcode_macro LAZY_TOP_TRIGGERED]
 gcode:
     LAZY_LOG MSG="Top sensor triggered"
-    UPDATE_DELAYED_GCODE ID=LAZY_FEED_TO_TOP DURATION=0
-    SET_GCODE_VARIABLE MACRO=_LAZY_VARS VARIABLE=loading VALUE=False
-    LAZY_ENSURE_SYNC
-    LAZY_UPDATE_LED
 
 [gcode_macro LAZY_TOP_CLEARED]
 gcode:
@@ -284,7 +297,14 @@ gcode:
     LAZY_LOG MSG="Button released"
 
 #####################################################################
-# Auto-load: feed until top sensor
+# Auto-load sequence
+# 1. Feed with buffer until top sensor triggers
+# 2. Wait for nozzle ≥ 250°C
+# 3. Extrude until top sensor clears
+# 4. +5 mm
+# 5. Sync ON
+# 6. +30 mm
+# 7. Restore original temperature
 #####################################################################
 
 [delayed_gcode LAZY_FEED_TO_TOP]
@@ -292,20 +312,77 @@ gcode:
     {% set v = printer["gcode_macro _LAZY_VARS"] %}
     {% if v.filament_present and v.enabled %}
         {% if printer["gcode_button buffer_top"].state == "pressed" %}
+            # Top sensor triggered – stop buffer and move to temperature wait
             SET_GCODE_VARIABLE MACRO=_LAZY_VARS VARIABLE=loading VALUE=False
-            LAZY_ENSURE_SYNC
-            LAZY_UPDATE_LED
-            LAZY_LOG MSG="Reached top sensor - Sync ON"
+            LAZY_LOG MSG="Top sensor triggered – waiting for nozzle temperature"
+            UPDATE_DELAYED_GCODE ID=LAZY_WAIT_TEMP_AND_PURGE DURATION=0.5
         {% else %}
             SET_GCODE_VARIABLE MACRO=_LAZY_VARS VARIABLE=loading VALUE=True
             LAZY_LED COLOR=blue
             LAZY_SYNC SYNC=0
-            LAZY_MOVE DIST=15 SPEED=30 FORCE=1
-            UPDATE_DELAYED_GCODE ID=LAZY_FEED_TO_TOP DURATION=0.4
+            LAZY_MOVE DIST=12 SPEED=30 FORCE=1
+            UPDATE_DELAYED_GCODE ID=LAZY_FEED_TO_TOP DURATION=0.35
         {% endif %}
     {% else %}
         UPDATE_DELAYED_GCODE ID=LAZY_FEED_TO_TOP DURATION=0
         SET_GCODE_VARIABLE MACRO=_LAZY_VARS VARIABLE=loading VALUE=False
+    {% endif %}
+
+[delayed_gcode LAZY_WAIT_TEMP_AND_PURGE]
+gcode:
+    {% set v = printer["gcode_macro _LAZY_VARS"] %}
+    {% if not v.filament_present %}
+        UPDATE_DELAYED_GCODE ID=LAZY_WAIT_TEMP_AND_PURGE DURATION=0
+    {% else %}
+        {% set nozzle_temp = printer.extruder.temperature|float %}
+        {% if nozzle_temp < 248 %}
+            LAZY_LOG MSG="Waiting for nozzle to reach 250°C (now {0})".format(nozzle_temp|round(1))
+            UPDATE_DELAYED_GCODE ID=LAZY_WAIT_TEMP_AND_PURGE DURATION=1.0
+        {% else %}
+            LAZY_LOG MSG="Nozzle ready – extruding until top sensor clears"
+            UPDATE_DELAYED_GCODE ID=LAZY_PURGE_PAST_TOP DURATION=0.2
+        {% endif %}
+    {% endif %}
+
+[delayed_gcode LAZY_PURGE_PAST_TOP]
+gcode:
+    {% set v = printer["gcode_macro _LAZY_VARS"] %}
+    {% if not v.filament_present %}
+        UPDATE_DELAYED_GCODE ID=LAZY_PURGE_PAST_TOP DURATION=0
+    {% else %}
+        {% if printer["gcode_button buffer_top"].state == "pressed" %}
+            # Still triggered – keep extruding
+            G91
+            G1 E3 F300
+            G90
+            UPDATE_DELAYED_GCODE ID=LAZY_PURGE_PAST_TOP DURATION=0.25
+        {% else %}
+            # Sensor cleared – final sequence
+            LAZY_LOG MSG="Top sensor cleared – final load sequence"
+            G91
+            G1 E5 F300              # +5 mm after clearing
+            G90
+
+            # Enable sync
+            LAZY_ENSURE_SYNC
+            LAZY_LOG MSG="Sync ON"
+
+            G91
+            G1 E30 F400             # +30 mm with buffer synced
+            G90
+
+            # Restore original temperature if we changed it
+            {% if v.saved_temp > 0 %}
+                SET_HEATER_TEMPERATURE HEATER=extruder TARGET={v.saved_temp}
+                LAZY_LOG MSG="Restoring nozzle target to {0}°C".format(v.saved_temp)
+                SET_GCODE_VARIABLE MACRO=_LAZY_VARS VARIABLE=saved_temp VALUE=0
+            {% endif %}
+
+            SET_GCODE_VARIABLE MACRO=_LAZY_VARS VARIABLE=loading VALUE=False
+            LAZY_UPDATE_LED
+            LAZY_LOG MSG="Auto-load complete"
+            UPDATE_DELAYED_GCODE ID=LAZY_PURGE_PAST_TOP DURATION=0
+        {% endif %}
     {% endif %}
 
 #####################################################################
